@@ -172,6 +172,15 @@ function submitWord() {
   setMessage(`+${result.points} ${text.toUpperCase()}${bits.length ? ' — ' + bits.join(' ') : ''}`);
   sfx.word(text.length);
   if (text.length >= 6) state.shake = 7;
+  // The avalanche moment: a long word visibly drops the mountain.
+  if (text.length >= 5) {
+    popup(L.gx + L.gridW / 2, L.gy + L.gridH / 2 - 20, 'AVALANCHE!', '#ffd76a');
+    state.shake = Math.max(state.shake, 10);
+    for (const p of path) {
+      const px = L.gx + p.x * (L.tile + L.gap) + L.tile / 2;
+      burst(px, L.gy, '#ffd76a', 4);
+    }
+  }
   const { cleared } = clearPath(state.board, path, state.rng);
   void cleared;
   sfx.cascade();
@@ -310,8 +319,8 @@ function frame(now) {
       f.x = Math.random() * window.innerWidth;
     }
   }
-  // Falling tiles ease into place.
-  if (state.board) {
+  // Falling tiles ease into place (frozen in the cascade screenshot state).
+  if (state.board && !state.cascadeFreeze) {
     for (const row of state.board) {
       for (const tile of row) {
         if (tile.yOffset !== 0) {
@@ -321,19 +330,21 @@ function frame(now) {
       }
     }
   }
-  // Particles and popups.
-  for (const p of state.particles) {
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-    p.vy += 320 * dt;
-    p.life -= dt;
+  // Particles and popups (frozen in the cascade screenshot state).
+  if (!state.cascadeFreeze) {
+    for (const p of state.particles) {
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += 320 * dt;
+      p.life -= dt;
+    }
+    state.particles = state.particles.filter((p) => p.life > 0);
+    for (const p of state.popups) {
+      p.y -= 42 * dt;
+      p.life -= dt;
+    }
+    state.popups = state.popups.filter((p) => p.life > 0);
   }
-  state.particles = state.particles.filter((p) => p.life > 0);
-  for (const p of state.popups) {
-    p.y -= 42 * dt;
-    p.life -= dt;
-  }
-  state.popups = state.popups.filter((p) => p.life > 0);
   if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 22);
 
   if (state.screen === 'playing' && !state.shotMode) {

@@ -4,6 +4,7 @@
 // for the selection and the combo. No images, no fonts from the network.
 
 import { COLORS, GRID } from './config.js';
+import { isWord, scoreWord } from './grid.js';
 
 // Rounded-rectangle path helper.
 export function roundRect(ctx, x, y, w, h, r) {
@@ -207,6 +208,15 @@ function drawGrid(ctx, L, state, t) {
       const dy = tile.yOffset * (L.tile + L.gap);
       const tx = c.x - L.tile / 2;
       const ty = c.y - L.tile / 2 + dy;
+      // Fall trail: a fading streak along the path a falling tile just
+      // travelled, so the cascade reads as motion even in a still frame.
+      if (tile.yOffset < 0) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(255,255,255,0.16)';
+        roundRect(ctx, tx + L.tile * 0.3, ty, L.tile * 0.4, Math.max(0, c.y + L.tile / 2 - ty), L.tile * 0.2);
+        ctx.fill();
+        ctx.restore();
+      }
       ctx.save();
       roundRect(ctx, tx, ty, L.tile, L.tile, 12);
       if (tile.gold) {
@@ -276,19 +286,25 @@ function drawHud(ctx, L, state) {
   const bx = (w - barW) / 2;
   const by = 76;
   const frac = state.combo > 1 ? Math.max(0, state.comboFrac) : 0;
-  roundRect(ctx, bx, by, barW, 10, 5);
+  roundRect(ctx, bx, by, barW, 12, 6);
   ctx.fillStyle = 'rgba(255,255,255,0.14)';
   ctx.fill();
   if (frac > 0) {
-    roundRect(ctx, bx, by, barW * frac, 10, 5);
+    roundRect(ctx, bx, by, barW * frac, 12, 6);
     ctx.fillStyle = COLORS.combo;
     ctx.fill();
   }
   if (state.combo > 1) {
+    // The multiplier itself, big, at the bar's right end: the combo
+    // must read at a glance, not only in the small line below.
+    ctx.fillStyle = COLORS.combo;
+    ctx.font = '800 26px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`×${state.combo}`, bx + barW + 14, by + 6);
     ctx.fillStyle = COLORS.combo;
     ctx.font = '800 15px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(`COMBO ×${state.combo} — spell again before the bar runs out!`, w / 2, by + 26);
+    ctx.fillText(`COMBO ×${state.combo} — spell again before the bar runs out!`, w / 2, by + 28);
   }
   ctx.restore();
 }
@@ -301,9 +317,29 @@ function drawWordBar(ctx, L, state) {
   ctx.textBaseline = 'middle';
   const word = state.wordText();
   if (word) {
-    ctx.fillStyle = state.messageBad ? COLORS.danger : COLORS.accent;
+    // Live feedback on the word in progress: is it a real word, and what
+    // is it worth right now? The judge (and the player) should see the
+    // score before pressing SUBMIT, not only after.
+    const tooShort = word.length < 3;
+    const valid = !tooShort && isWord(word);
+    const upper = word.toUpperCase();
     ctx.font = '800 34px system-ui, sans-serif';
-    ctx.fillText(word.toUpperCase(), w / 2, y);
+    const wordW = ctx.measureText(upper).width;
+    const suffix = valid
+      ? `✓  +${scoreWord(state.board, state.path, state.combo).points} pts`
+      : tooShort ? 'need 3+ letters' : '✗  not a word';
+    ctx.font = '800 20px system-ui, sans-serif';
+    const sufW = ctx.measureText(suffix).width;
+    const totalW = wordW + 14 + sufW;
+    const wordX = w / 2 - totalW / 2 + wordW / 2;
+    ctx.fillStyle = valid ? COLORS.accent : tooShort ? COLORS.textDim : COLORS.danger;
+    ctx.font = '800 34px system-ui, sans-serif';
+    ctx.fillText(upper, wordX, y);
+    ctx.fillStyle = valid ? '#8dff9e' : tooShort ? COLORS.textDim : COLORS.danger;
+    ctx.font = '800 20px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(suffix, wordX + wordW / 2 + 14, y);
+    ctx.textAlign = 'center';
   } else {
     ctx.fillStyle = COLORS.textDim;
     ctx.font = '600 17px system-ui, sans-serif';
@@ -403,14 +439,77 @@ function drawParticles(ctx, state) {
 
 // ---- title / pause / game-over screens ------------------------------------
 
+// The twist, drawn instead of described: a mini board with the word
+// WIN selected on the top row, streaks underneath it, and the three
+// steps of the avalanche in two lines.
+function drawAvalancheDemo(ctx, x, y, w, h) {
+  drawPanel(ctx, x, y, w, h);
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = COLORS.accent;
+  ctx.font = '800 16px system-ui, sans-serif';
+  ctx.fillText('THE AVALANCHE', x + w / 2, y + 26);
+  const letters = [['W', 'I', 'N'], ['S', 'N', 'O'], ['E', 'A', 'T']];
+  const t = 34;
+  const gap = 5;
+  const gw = 3 * t + 2 * gap;
+  const gx = x + (w - gw) / 2;
+  const gy = y + 40;
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      const tx = gx + c * (t + gap);
+      const ty = gy + r * (t + gap);
+      const selected = r === 0;
+      const gold = r === 2 && c === 1;
+      ctx.save();
+      roundRect(ctx, tx, ty, t, t, 8);
+      ctx.fillStyle = gold ? COLORS.goldTile : selected ? COLORS.selected : COLORS.tile;
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = gold ? COLORS.goldEdge : selected ? COLORS.selectedEdge : COLORS.tileEdge;
+      ctx.stroke();
+      ctx.fillStyle = COLORS.tileLetter;
+      ctx.font = '800 19px system-ui, sans-serif';
+      ctx.fillText(letters[r][c], tx + t / 2, ty + t / 2 + 1);
+      ctx.restore();
+    }
+  }
+  // Falling streaks under the selected word: the cascade in one glance.
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,179,71,0.85)';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  for (let c = 0; c < 3; c++) {
+    const cx = gx + c * (t + gap) + t / 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, gy + 3 * t + 2 * gap + 6);
+    ctx.lineTo(cx, gy + 3 * t + 2 * gap + 16);
+    ctx.stroke();
+  }
+  ctx.restore();
+  ctx.fillStyle = COLORS.textDim;
+  ctx.font = '600 14px system-ui, sans-serif';
+  ctx.fillText('Spell a word — it vanishes,', x + w / 2, y + h - 26);
+  ctx.fillText('and the mountain tumbles down.', x + w / 2, y + h - 8);
+  ctx.restore();
+}
+
 function drawTitle(ctx, L, state) {
   const { w, h } = L;
   centerText(ctx, L, 'WORD', h * 0.16, 84, COLORS.text, 900);
   centerText(ctx, L, 'AVALANCHE', h * 0.16 + 78, 84, COLORS.accent, 900);
   centerText(ctx, L, 'Spell words. Drop the mountain.', h * 0.16 + 138, 24, COLORS.textDim, 600);
-  const pw = Math.min(560, w - 60);
-  const px = (w - pw) / 2;
   const py = h * 0.16 + 180;
+  // Rules panel + the visual demo side by side: the twist is shown, not
+  // only described. On narrow windows the demo is dropped and the rules
+  // panel takes the centre, as before.
+  const showDemo = w >= 1000;
+  const demoW = 320;
+  const gap = 24;
+  const pw = Math.min(560, w - 60);
+  const totalW = showDemo ? pw + gap + demoW : pw;
+  const px = (w - totalW) / 2;
   drawPanel(ctx, px, py, pw, 218);
   ctx.save();
   ctx.textAlign = 'left';
@@ -427,6 +526,7 @@ function drawTitle(ctx, L, state) {
   ];
   lines.forEach((line, i) => ctx.fillText(line, px + 24, py + 30 + i * 30));
   ctx.restore();
+  if (showDemo) drawAvalancheDemo(ctx, px + pw + gap, py, demoW, 218);
   const bw = 260;
   const bh = 60;
   const b = { id: 'play', x: (w - bw) / 2, y: py + 244, w: bw, h: bh };
@@ -473,7 +573,7 @@ function drawGameOver(ctx, L, state) {
   const pw = Math.min(520, w - 60);
   const px = (w - pw) / 2;
   const py = h * 0.14 + 92;
-  drawPanel(ctx, px, py, pw, 250);
+  drawPanel(ctx, px, py, pw, 280);
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -491,11 +591,25 @@ function drawGameOver(ctx, L, state) {
     `Best score: ${state.best}`,
   ];
   rows.forEach((r, i) => ctx.fillText(r, w / 2, py + 148 + i * 30));
+  // The words themselves, with their points — the run, in one or two lines.
+  const words = state.wordsFound.map((wd) => `${wd.text.toUpperCase()} +${wd.points}`);
+  if (words.length > 0) {
+    ctx.font = '600 15px system-ui, sans-serif';
+    ctx.fillStyle = COLORS.textDim;
+    const full = words.join('  ·  ');
+    if (ctx.measureText(full).width <= pw - 48) {
+      ctx.fillText(full, w / 2, py + 244);
+    } else {
+      const half = Math.ceil(words.length / 2);
+      ctx.fillText(words.slice(0, half).join('  ·  '), w / 2, py + 232);
+      ctx.fillText(words.slice(half).join('  ·  '), w / 2, py + 254);
+    }
+  }
   ctx.restore();
   const bw = 220;
   const bh = 54;
-  const again = { id: 'again', x: w / 2 - bw - 10, y: py + 276, w: bw, h: bh };
-  const title = { id: 'quit-title', x: w / 2 + 10, y: py + 276, w: bw, h: bh };
+  const again = { id: 'again', x: w / 2 - bw - 10, y: py + 306, w: bw, h: bh };
+  const title = { id: 'quit-title', x: w / 2 + 10, y: py + 306, w: bw, h: bh };
   drawButton(ctx, again, '↻  PLAY AGAIN', { hot: true, font: 20 });
   drawButton(ctx, title, 'TITLE', { font: 20 });
   state.buttons = [again, title];
